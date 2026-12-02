@@ -1,0 +1,4 @@
+# gazelle:resolve java org.junit @maven//:junit_junit
+# The production library is not managed by Gazelle; a resolve directive names it instead.
+# gazelle:exclude lib
+# gazelle:resolve java com.example.lib //lib:production

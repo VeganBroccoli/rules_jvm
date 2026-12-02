@@ -450,7 +450,7 @@ func (l javaLang) GenerateRules(args language.GenerateArgs) language.GenerateRes
 				Srcs:                 srcs,
 				Packages:             packages,
 				Imports:              testJavaImports,
-				ImportedClasses:      testJavaImportedClasses,
+				ImportedClasses:      withPackageInfoImports(testJavaImportedClasses, testHelperJavaFiles),
 				Exports:              nonLocalJavaExports,
 				ExportedClasses:      testHelperDeclaredClasses,
 				AnnotationProcessors: annotationProcessorClasses,
@@ -463,6 +463,10 @@ func (l javaLang) GenerateRules(args language.GenerateArgs) language.GenerateRes
 	allTestRelatedSrcs.AddAll(testHelperJavaFiles)
 
 	if allTestRelatedSrcs.Len() > 0 {
+		// Every test rule depends on the package-info.java of its package when another target
+		// (normally the production library) compiles it; see withPackageInfoImports.
+		testJavaImportedClassesWithHelpers = withPackageInfoImports(testJavaImportedClassesWithHelpers, allTestRelatedSrcs)
+
 		switch cfg.TestMode() {
 		case "file":
 			for _, tf := range testJavaFiles.SortedSlice() {
@@ -1150,6 +1154,43 @@ func (l javaLang) generateJavaBinary(file *rule.File, m types.ClassName, libName
 	})
 }
 
+// packageInfoClass is the class javac compiles from a package's package-info.java.
+func packageInfoClass(pkg types.PackageName) types.ClassName {
+	return types.NewClassName(pkg, "package-info")
+}
+
+// withPackageInfoImports returns importedClasses plus the package-info class of every package
+// of files that has no package-info.java among files.
+//
+// javac reads a package's package-info from the classpath to apply the package's annotations
+// to every class in the package, so each class of a package uses `pkg.package-info` although
+// nothing in its source names it. Test sources share their package with the production code
+// that usually holds package-info.java, so a test rule must depend on the production target
+// compiling it, whether or not its tests reference a production class (javac's strict
+// dependency checking rejects reaching it transitively). A production library exports the
+// class like any other, and the resolver handles it as an own-package class: it looks for a
+// target declaring the class and adds no dependency when there is none. When files include
+// the package-info.java themselves, the rule compiles it and needs no import.
+func withPackageInfoImports(importedClasses *sorted_set.SortedSet[types.ClassName], files *sorted_set.SortedSet[javaFile]) *sorted_set.SortedSet[types.ClassName] {
+	packages := sorted_set.NewSortedSetFn([]types.PackageName{}, types.PackageNameLess)
+	local := sorted_set.NewSortedSetFn([]types.PackageName{}, types.PackageNameLess)
+	for _, f := range files.SortedSlice() {
+		packages.Add(f.pkg)
+		if filepath.Base(f.pathRelativeToBazelWorkspaceRoot) == "package-info.java" {
+			local.Add(f.pkg)
+		}
+	}
+
+	out := sorted_set.NewSortedSetFn([]types.ClassName{}, types.ClassNameLess)
+	out.AddAll(importedClasses)
+	for _, pkg := range packages.SortedSlice() {
+		if !local.Contains(pkg) {
+			out.Add(packageInfoClass(pkg))
+		}
+	}
+	return out
+}
+
 func (l javaLang) generateJavaTest(file *rule.File, pathToPackageRelativeToBazelWorkspace string, mavenRepositoryName string, f javaFile, includePackageInName bool, imports *sorted_set.SortedSet[types.PackageName], importedClasses *sorted_set.SortedSet[types.ClassName], annotationProcessorClasses *sorted_set.SortedSet[types.ClassName], depOnTestHelpers *string, resourcesDirectRefs []string, resourcesRuntimeDep string, wrapper string, extraAttributes map[string]bzl.Expr, res *language.GenerateResult) {
 	className := f.ClassName()
 	fullyQualifiedTestClass := className.FullyQualifiedClassName()
@@ -1205,12 +1246,13 @@ func (l javaLang) generateJavaTest(file *rule.File, pathToPackageRelativeToBazel
 	}
 
 	res.Gen = append(res.Gen, r)
-	testImports := imports.Clone()
-	testImports.Add(f.pkg)
 
+	// Like production libraries, a test only depends on what its sources reference. The
+	// parser records same-package references as imported classes, so no own-package import
+	// is added here. Helpers in this package are provided by depOnTestHelpers.
 	resolveInput := types.ResolveInput{
 		PackageNames:         sorted_set.NewSortedSetFn([]types.PackageName{f.pkg}, types.PackageNameLess),
-		ImportedPackageNames: testImports,
+		ImportedPackageNames: imports,
 		ImportedClasses:      importedClasses,
 		AnnotationProcessors: annotationProcessorClasses,
 	}
@@ -1277,11 +1319,16 @@ func (l javaLang) generateJavaTestSuite(file *rule.File, name string, srcs []str
 	}
 
 	res.Gen = append(res.Gen, r)
-	suiteImports := imports.Clone()
-	suiteImports.AddAll(packageNames)
+
+	// The suite's own packages are deliberately not added to its imports: a same-package
+	// production class a test references is already in imports (the parser qualifies bare
+	// references with the current package), and the helper classes in this directory are
+	// compiled into the suite's "<name>-test-lib" by the java_test_suite macro, which adds
+	// that dependency itself. An unconditional own-package import instead pulled in every
+	// provider of the package whether or not the tests used it.
 	resolveInput := types.ResolveInput{
 		PackageNames:         packageNames,
-		ImportedPackageNames: suiteImports,
+		ImportedPackageNames: imports,
 		ImportedClasses:      importedClasses,
 		AnnotationProcessors: annotationProcessorClasses,
 	}
