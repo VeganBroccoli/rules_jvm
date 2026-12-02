@@ -512,6 +512,25 @@ public class ClasspathParserTest {
   }
 
   @Test
+  public void testStaticMemberAccessRecordsReceiverType() throws IOException {
+    // `Foo.BAR` and `Foo::bar` name a type only through a static member. For a same-package
+    // class there is no import to catch, so the receiver must be recorded directly.
+    List<? extends JavaFileObject> files =
+        List.of(
+            testFiles.get(
+                "/workspace/com/gazelle/java/javaparser/generators/StaticMemberAccess.java"));
+    ParsedPackageData data = parser.parseClasses(files);
+
+    assertEquals(
+        Set.of(
+            "java.util.function.Supplier",
+            "workspace.com.gazelle.java.javaparser.generators.SamePackageConstants",
+            "workspace.com.gazelle.java.javaparser.generators.SamePackageFactory",
+            "workspace.com.gazelle.java.javaparser.generators.SamePackageProduct"),
+        data.usedTypes);
+  }
+
+  @Test
   public void testBareClassMethodReceiver() throws IOException {
     // `visitMethodInvocation` only handles MemberSelectTree receivers
     // (`a.B.method()`), not IdentifierTree receivers (`B.method()`). A same-package
