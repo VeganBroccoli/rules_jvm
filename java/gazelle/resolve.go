@@ -418,13 +418,18 @@ func (jr *Resolver) populateAttr(c *config.Config, pc *javaconfig.Config, r *rul
 	// itself, so that package is filtered out of requiredPackageNames and the loop above
 	// never visits it. A split package may instead provide that class from another rule.
 	// The generate step keeps such a class in importedClasses precisely because this rule
-	// does not declare it, so resolve it separately.
+	// does not declare it, so resolve it separately. A `# gazelle:resolve` directive for the
+	// package names that other rule outright, as it does for any other package.
 	if importedClasses != nil && ownPackageNames != nil {
 		for _, className := range importedClasses.SortedSlice() {
 			if !ownPackageNames.Contains(className.PackageName()) {
 				continue
 			}
 			if jr.ruleDeclaresClass(from, className) {
+				continue
+			}
+			if l, ok := jr.ownPackageOverride(c, className.PackageName(), from); ok {
+				labels.Add(l)
 				continue
 			}
 			if l := jr.resolveSingleClass(c, pc, className, ix, from, isTestRule); l != label.NoLabel {
@@ -435,6 +440,17 @@ func (jr *Resolver) populateAttr(c *config.Config, pc *javaconfig.Config, r *rul
 
 	setLabelAttrIncludingExistingValues(r, attrName, labels)
 
+}
+
+// ownPackageOverride returns the target a `# gazelle:resolve` directive names for one of the
+// rule's own packages, unless that is the rule itself.
+func (jr *Resolver) ownPackageOverride(c *config.Config, pkg types.PackageName, from label.Label) (label.Label, bool) {
+	spec := resolve.ImportSpec{Lang: languageName, Imp: types.NewResolvableJavaPackage(pkg, false, false).String()}
+	l, found := resolve.FindRuleWithOverride(c, spec, languageName)
+	if !found || (l.Pkg == from.Pkg && l.Name == from.Name) {
+		return label.NoLabel, false
+	}
+	return simplifyLabel(c.RepoName, l, from), true
 }
 
 func (jr *Resolver) populatePluginsAttr(c *config.Config, ix *resolve.RuleIndex, resolveInput types.ResolveInput, packageConfig *javaconfig.Config, from label.Label, isTestRule bool, r *rule.Rule) {

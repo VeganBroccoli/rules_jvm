@@ -14,5 +14,4 @@ java_test_suite(
     name = "module1-tests",
     srcs = ["src/test/java/com/example/AppTest.java"],
     resources = ["//module1/src/test/resources"],
-    deps = [":module1"],
 )

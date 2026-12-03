@@ -15,6 +15,7 @@ import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.ExpressionTree;
 import com.sun.source.tree.ImportTree;
+import com.sun.source.tree.MemberReferenceTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.MethodTree;
@@ -310,7 +311,9 @@ public class ClasspathParser {
         currentFileImports.put(parts[parts.length - 1], i.getQualifiedIdentifier().toString());
         data.usedTypes.add(name);
       }
-      return super.visitImport(i, v);
+      // The qualified identifier is handled above; do not scan it as an expression, or the
+      // outer class of an imported nested class would be recorded as a static member receiver.
+      return null;
     }
 
     @Override
@@ -420,13 +423,24 @@ public class ClasspathParser {
     public Void visitMethodInvocation(MethodInvocationTree node, Void v) {
       if (node.getMethodSelect() instanceof MemberSelectTree) {
         ExpressionTree container = ((MemberSelectTree) node.getMethodSelect()).getExpression();
-        maybeRecordMethodReceiverType(container);
+        maybeRecordReceiverType(container);
       }
       return super.visitMethodInvocation(node, v);
     }
 
-    private void maybeRecordMethodReceiverType(ExpressionTree container) {
-      String receiverTypeName = methodReceiverTypeName(container);
+    @Override
+    public Void visitMemberReference(MemberReferenceTree node, Void v) {
+      // Foo::bar and Foo::new — the qualifier names the type the member belongs to.
+      maybeRecordReceiverType(node.getQualifierExpression());
+      return super.visitMemberReference(node, v);
+    }
+
+    // Records the receiver of a static member access (`Foo.bar()`, `Foo.BAR`, `Foo::bar`) as a
+    // used type when it looks like a class name rather than a variable. Without this, a class
+    // reached only through its static members is invisible when it needs no import, i.e. when
+    // it lives in the same package.
+    private void maybeRecordReceiverType(ExpressionTree container) {
+      String receiverTypeName = receiverTypeName(container);
       if (receiverTypeName == null) {
         return;
       }
@@ -439,7 +453,7 @@ public class ClasspathParser {
     }
 
     @Nullable
-    private String methodReceiverTypeName(ExpressionTree container) {
+    private String receiverTypeName(ExpressionTree container) {
       if (container instanceof MemberSelectTree) {
         return ((MemberSelectTree) container).getIdentifier().toString();
       }
@@ -455,9 +469,14 @@ public class ClasspathParser {
 
     @Override
     public Void visitMemberSelect(MemberSelectTree node, Void v) {
-      // Foo.class — the expression part is a type reference.
       if (node.getIdentifier().toString().equals("class")) {
+        // Foo.class — the expression part is a type reference.
         checkFullyQualifiedType(node.getExpression());
+      } else {
+        // Foo.BAR — a static field access names its receiver type. Method selects
+        // (Foo.bar()) are also member selects and were already handled by
+        // visitMethodInvocation; recording the receiver twice is harmless.
+        maybeRecordReceiverType(node.getExpression());
       }
       return super.visitMemberSelect(node, v);
     }
