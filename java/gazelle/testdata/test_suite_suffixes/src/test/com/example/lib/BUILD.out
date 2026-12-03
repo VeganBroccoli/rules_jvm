@@ -1,0 +1,29 @@
+load("@contrib_rules_jvm//java:defs.bzl", "java_test_suite")
+load("@rules_java//java:defs.bzl", "java_library")
+
+java_library(
+    name = "lib-test-lib",
+    testonly = True,
+    srcs = ["TestHelper.java"],
+    visibility = ["//:__subpackages__"],
+    deps = ["//src/main/com/example/lib"],
+)
+
+java_test_suite(
+    name = "lib",
+    srcs = ["LibTest.java"],
+    deps = [
+        ":lib-test-lib",
+        "//src/main/com/example/lib",
+        "@maven//:junit_junit",
+    ],
+)
+
+java_test_suite(
+    name = "integration_tests",
+    srcs = ["LibIntegrationTest.java"],
+    deps = [
+        "//src/main/com/example/db",
+        "@maven//:junit_junit",
+    ],
+)

@@ -1,0 +1,37 @@
+load("@contrib_rules_jvm//java:defs.bzl", "java_test_suite")
+load("@rules_java//java:defs.bzl", "java_library")
+
+# gazelle:java_module_granularity module
+
+java_library(
+    name = "module",
+    srcs = ["src/main/java/com/example/mod/App.java"],
+    visibility = ["//:__subpackages__"],
+)
+
+java_library(
+    name = "module-tests-test-lib",
+    testonly = True,
+    srcs = ["src/test/java/com/example/mod/ModHelper.java"],
+    visibility = ["//:__subpackages__"],
+    deps = [":module"],
+)
+
+java_test_suite(
+    name = "module-tests",
+    srcs = ["src/test/java/com/example/mod/AppTest.java"],
+    deps = [
+        ":module",
+        ":module-tests-test-lib",
+        "@maven//:junit_junit",
+    ],
+)
+
+java_test_suite(
+    name = "integration_tests",
+    srcs = ["src/test/java/com/example/mod/AppIntegrationTest.java"],
+    deps = [
+        ":module",
+        "@maven//:junit_junit",
+    ],
+)

@@ -116,7 +116,24 @@ const (
 	// Defaults to "" (unset), which preserves the current behavior (dirname in package mode,
 	// dirname + "-tests" in module mode).
 	JavaTestSuiteNamingConvention = "java_test_suite_naming_convention"
+
+	// JavaTestSuiteSuffixes generates a separate java_test_suite, with the given name, for the
+	// test files of a directory whose basename ends with one of the given suffixes:
+	// `# gazelle:java_test_suite_suffixes <name> <suffix>[,<suffix>...]`. Repeat it for several
+	// suites. A file goes to the suite with the longest matching suffix; test files matching no
+	// suite stay in the directory's default suite. The suffixes must be test file suffixes (see
+	// JavaTestFileSuffixes). Helper classes are then compiled once into a shared testonly
+	// library, "<default suite>-test-lib", instead of into each suite. A name with no suffixes
+	// removes a suite inherited from a parent directory.
+	JavaTestSuiteSuffixes = "java_test_suite_suffixes"
 )
+
+// TestSuiteSplit is a java_test_suite that receives the test files of a directory whose
+// basename ends with one of Suffixes, instead of the directory's default suite.
+type TestSuiteSplit struct {
+	Name     string
+	Suffixes []string
+}
 
 // Configs is an extension of map[string]*Config. It provides finding methods
 // on top of the mapping.
@@ -161,6 +178,7 @@ func (c *Config) NewChild() *Config {
 		annotationProcessorExtraImports:                    annotationProcessorExtraImports,
 		libraryNamingConvention:                            c.libraryNamingConvention,
 		testSuiteNamingConvention:                          c.testSuiteNamingConvention,
+		testSuiteSplits:                                    append([]TestSuiteSplit(nil), c.testSuiteSplits...),
 		testOnly:                                           c.testOnly,
 	}
 }
@@ -203,6 +221,7 @@ type Config struct {
 	stripResourcesPrefix                               string
 	libraryNamingConvention                            string
 	testSuiteNamingConvention                          string
+	testSuiteSplits                                    []TestSuiteSplit
 	testOnly                                           bool
 }
 
@@ -522,6 +541,66 @@ func (c *Config) MapTestSuiteName(dirname string, isModule bool) string {
 		convention = "{dirname}-tests"
 	}
 	return strings.ReplaceAll(convention, "{dirname}", dirname)
+}
+
+// TestSuiteSplits returns the configured java_test_suite splits in the order they were declared.
+func (c *Config) TestSuiteSplits() []TestSuiteSplit {
+	return c.testSuiteSplits
+}
+
+// SetTestSuiteSplit applies a java_test_suite_suffixes directive: "<name> <suffix>[,<suffix>...]"
+// adds the split, or replaces the suffixes of the split already declared with that name, and
+// "<name>" alone removes it.
+func (c *Config) SetTestSuiteSplit(value string) error {
+	fields := strings.Fields(value)
+	if len(fields) == 0 || len(fields) > 2 {
+		return fmt.Errorf("%q: want <name> <suffix>[,<suffix>...]", value)
+	}
+	name := fields[0]
+	var suffixes []string
+	if len(fields) == 2 {
+		for _, suffix := range strings.Split(fields[1], ",") {
+			if suffix == "" {
+				return fmt.Errorf("%q: empty suffix", value)
+			}
+			suffixes = append(suffixes, suffix)
+		}
+	}
+
+	splits := make([]TestSuiteSplit, 0, len(c.testSuiteSplits)+1)
+	replaced := false
+	for _, split := range c.testSuiteSplits {
+		if split.Name != name {
+			splits = append(splits, split)
+			continue
+		}
+		replaced = true
+		if len(suffixes) > 0 {
+			splits = append(splits, TestSuiteSplit{Name: name, Suffixes: suffixes})
+		}
+	}
+	if !replaced && len(suffixes) > 0 {
+		splits = append(splits, TestSuiteSplit{Name: name, Suffixes: suffixes})
+	}
+	c.testSuiteSplits = splits
+	return nil
+}
+
+// TestSuiteSplitFor returns the split that receives a test file with the given basename. The
+// longest matching suffix wins, so "IntegrationTest.java" beats "Test.java"; the file stays in
+// the default suite when no split matches.
+func (c *Config) TestSuiteSplitFor(basename string) (TestSuiteSplit, bool) {
+	var best TestSuiteSplit
+	bestLen := 0
+	for _, split := range c.testSuiteSplits {
+		for _, suffix := range split.Suffixes {
+			if len(suffix) > bestLen && strings.HasSuffix(basename, suffix) {
+				best = split
+				bestLen = len(suffix)
+			}
+		}
+	}
+	return best, bestLen > 0
 }
 
 func equalStringSlices(l, r []string) bool {

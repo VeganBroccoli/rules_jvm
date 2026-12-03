@@ -81,6 +81,7 @@ func (jc *Configurer) KnownDirectives() []string {
 		javaconfig.JavaStripResourcesPrefix,
 		javaconfig.JavaTestFileSuffixes,
 		javaconfig.JavaTestSuiteNamingConvention,
+		javaconfig.JavaTestSuiteSuffixes,
 		javaconfig.JavaTestMode,
 		javaconfig.JvmKotlinEnabled,
 		javaconfig.JavaTestOnly,
@@ -303,6 +304,11 @@ func (jc *Configurer) Configure(c *config.Config, rel string, f *rule.File) {
 			case javaconfig.JavaTestSuiteNamingConvention:
 				if err := cfg.SetTestSuiteNamingConvention(d.Value); err != nil {
 					jc.lang.logger.Fatal().Err(err).Msgf("invalid value for directive %q", javaconfig.JavaTestSuiteNamingConvention)
+				}
+
+			case javaconfig.JavaTestSuiteSuffixes:
+				if err := cfg.SetTestSuiteSplit(d.Value); err != nil {
+					jc.lang.logger.Fatal().Err(err).Msgf("invalid value for directive %q", javaconfig.JavaTestSuiteSuffixes)
 				}
 			}
 		}

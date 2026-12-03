@@ -149,3 +149,64 @@ func TestGenerateProtoInheritsToChild(t *testing.T) {
 		t.Fatalf("child did not inherit generateProto=false from parent; got true")
 	}
 }
+
+func TestTestSuiteSplitFor(t *testing.T) {
+	config := javaconfig.New("/tmp")
+	for _, directive := range []string{
+		"integration_tests IntegrationTest.java,IT.java",
+		"slow_tests SlowIntegrationTest.java",
+	} {
+		if err := config.SetTestSuiteSplit(directive); err != nil {
+			t.Fatalf("SetTestSuiteSplit(%q): %v", directive, err)
+		}
+	}
+	for file, want := range map[string]string{
+		"FooTest.java":                "",
+		"Helper.java":                 "",
+		"FooIntegrationTest.java":     "integration_tests",
+		"FooIT.java":                  "integration_tests",
+		"FooSlowIntegrationTest.java": "slow_tests", // the longest matching suffix wins
+	} {
+		t.Run(file, func(t *testing.T) {
+			split, ok := config.TestSuiteSplitFor(file)
+			if ok != (want != "") || split.Name != want {
+				t.Fatalf("TestSuiteSplitFor(%q) = %q, %v; want %q", file, split.Name, ok, want)
+			}
+		})
+	}
+}
+
+func TestSetTestSuiteSplit(t *testing.T) {
+	config := javaconfig.New("/tmp")
+	for _, bad := range []string{"", "integration_tests IntegrationTest.java extra", "integration_tests IT.java,"} {
+		if err := config.SetTestSuiteSplit(bad); err == nil {
+			t.Fatalf("SetTestSuiteSplit(%q): want error", bad)
+		}
+	}
+
+	// Declaring a name again replaces its suffixes.
+	for _, directive := range []string{"integration_tests IT.java", "integration_tests IntegrationTest.java"} {
+		if err := config.SetTestSuiteSplit(directive); err != nil {
+			t.Fatal(err)
+		}
+	}
+	splits := config.TestSuiteSplits()
+	if len(splits) != 1 || splits[0].Name != "integration_tests" || len(splits[0].Suffixes) != 1 || splits[0].Suffixes[0] != "IntegrationTest.java" {
+		t.Fatalf("TestSuiteSplits() = %v, want one integration_tests split with IntegrationTest.java", splits)
+	}
+
+	// A child inherits the splits and can remove one without affecting its parent.
+	child := config.NewChild()
+	if got := child.TestSuiteSplits(); len(got) != 1 {
+		t.Fatalf("child TestSuiteSplits() = %v, want the inherited split", got)
+	}
+	if err := child.SetTestSuiteSplit("integration_tests"); err != nil {
+		t.Fatal(err)
+	}
+	if got := child.TestSuiteSplits(); len(got) != 0 {
+		t.Fatalf("child TestSuiteSplits() after removal = %v, want none", got)
+	}
+	if got := config.TestSuiteSplits(); len(got) != 1 {
+		t.Fatalf("parent TestSuiteSplits() = %v, want the split still present", got)
+	}
+}

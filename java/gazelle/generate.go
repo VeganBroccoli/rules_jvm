@@ -131,6 +131,8 @@ func (l javaLang) GenerateRules(args language.GenerateArgs) language.GenerateRes
 	}
 
 	var javaPkg *java.Package
+	// Set when this test package's suites are split: its sources parsed per suite.
+	var splitParse *testSuiteSplitParse
 
 	if len(srcFilenamesRelativeToPackage) == 0 {
 		if isResourcesSubdir {
@@ -154,10 +156,14 @@ func (l javaLang) GenerateRules(args language.GenerateArgs) language.GenerateRes
 		sort.Strings(srcFilenamesRelativeToPackage)
 
 		var err error
-		javaPkg, err = l.parser.ParsePackage(context.Background(), &javaparser.ParsePackageRequest{
-			Rel:   args.Rel,
-			Files: srcFilenamesRelativeToPackage,
-		})
+		if splitsTestSuites(cfg, args.Rel) {
+			javaPkg, splitParse, err = l.parseTestSuiteSplits(context.Background(), cfg, args.Rel, srcFilenamesRelativeToPackage)
+		} else {
+			javaPkg, err = l.parser.ParsePackage(context.Background(), &javaparser.ParsePackageRequest{
+				Rel:   args.Rel,
+				Files: srcFilenamesRelativeToPackage,
+			})
+		}
 		if err != nil {
 			log.Fatal().Err(err).Str("package", args.Rel).Msg("Failed to parse package")
 		}
@@ -169,21 +175,14 @@ func (l javaLang) GenerateRules(args language.GenerateArgs) language.GenerateRes
 	//  2. "What input files did you have" isn't a great heuristic for "What classes are generated"
 	//     (e.g. inner classes, annotation processor generated classes, etc).
 	// But it will do for now.
-	likelyLocalClassNames := sorted_set.NewSortedSet([]string{})
-	for _, filename := range srcFilenamesRelativeToPackage {
-		if strings.HasSuffix(filename, ".kt") {
-			fileWithoutExtension := strings.TrimSuffix(filename, ".kt")
-			likelyLocalClassNames.Add(fileWithoutExtension)
-			// Top level values and functions in Kotlin are accessible from Java under the <filename>Kt class.
-			likelyLocalClassNames.Add(fileWithoutExtension + "Kt")
-		} else {
-			likelyLocalClassNames.Add(strings.TrimSuffix(filename, ".java"))
-		}
-	}
+	likelyLocalClassNames := localOuterClassNames(srcFilenamesRelativeToPackage)
 
 	if aggregateAtRoot {
 		if len(srcFilenamesRelativeToPackage) > 0 {
 			l.javaPackageCache[args.Rel] = javaPkg
+			if splitParse != nil {
+				l.testSuiteSplitCache[args.Rel] = splitParse
+			}
 		}
 
 		// Resources roots keep their own BUILD file: the module library references
@@ -475,6 +474,11 @@ func (l javaLang) GenerateRules(args language.GenerateArgs) language.GenerateRes
 			}
 
 		case "suite":
+			if parses := l.testSuiteSplitParses(cfg, args.Rel, aggregateAtRoot, splitParse); len(parses) > 0 {
+				l.generateTestSuiteSplits(args, cfg, aggregateAtRoot, parses, javaLibraryKind, separateTestJavaFiles, annotationProcessorClasses, testResourcesDirectRefs, testResourcesRuntimeDep, &res)
+				break
+			}
+
 			packageNames := sorted_set.NewSortedSetFn([]types.PackageName{}, types.PackageNameLess)
 			for _, tf := range allTestRelatedSrcs.SortedSlice() {
 				packageNames.Add(tf.pkg)

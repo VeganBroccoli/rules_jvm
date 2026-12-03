@@ -42,3 +42,34 @@ type PerClassMetadata struct {
 	MethodAnnotationClassNames *sorted_multiset.SortedMultiSet[string, types.ClassName]
 	FieldAnnotationClassNames  *sorted_multiset.SortedMultiSet[string, types.ClassName]
 }
+
+// MergePackages combines packages parsed from disjoint sets of files of one directory into the
+// package that parsing all of the files at once would have produced. Name and TestPackage are
+// taken from the first package.
+func MergePackages(pkgs []*Package) *Package {
+	merged := &Package{
+		Name:                                   pkgs[0].Name,
+		TestPackage:                            pkgs[0].TestPackage,
+		ImportedClasses:                        sorted_set.NewSortedSetFn([]types.ClassName{}, types.ClassNameLess),
+		ExportedClasses:                        sorted_set.NewSortedSetFn([]types.ClassName{}, types.ClassNameLess),
+		InternalClasses:                        sorted_set.NewSortedSetFn([]types.ClassName{}, types.ClassNameLess),
+		DeclaredClasses:                        sorted_set.NewSortedSetFn([]types.ClassName{}, types.ClassNameLess),
+		ImportedPackagesWithoutSpecificClasses: sorted_set.NewSortedSetFn([]types.PackageName{}, types.PackageNameLess),
+		Mains:                                  sorted_set.NewSortedSetFn([]types.ClassName{}, types.ClassNameLess),
+		Files:                                  sorted_set.NewSortedSet([]string{}),
+		PerClassMetadata:                       make(map[string]PerClassMetadata),
+	}
+	for _, pkg := range pkgs {
+		merged.ImportedClasses.AddAll(pkg.ImportedClasses)
+		merged.ExportedClasses.AddAll(pkg.ExportedClasses)
+		merged.InternalClasses.AddAll(pkg.InternalClasses)
+		merged.DeclaredClasses.AddAll(pkg.DeclaredClasses)
+		merged.ImportedPackagesWithoutSpecificClasses.AddAll(pkg.ImportedPackagesWithoutSpecificClasses)
+		merged.Mains.AddAll(pkg.Mains)
+		merged.Files.AddAll(pkg.Files)
+		for class, metadata := range pkg.PerClassMetadata {
+			merged.PerClassMetadata[class] = metadata
+		}
+	}
+	return merged
+}

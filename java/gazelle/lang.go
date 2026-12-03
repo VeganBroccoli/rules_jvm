@@ -35,6 +35,10 @@ type javaLang struct {
 	// Key is the path to the java package from the Bazel workspace root.
 	javaPackageCache map[string]*java.Package
 
+	// testSuiteSplitCache holds, for module granularity, each test package's sources parsed
+	// per java_test_suite split. Key is the path to the java package from the Bazel workspace root.
+	testSuiteSplitCache map[string]*testSuiteSplitParse
+
 	// javaExportIndex holds information about java_export targets and which symbols they make available.
 	javaExportIndex *java_export_index.JavaExportIndex
 
@@ -84,12 +88,13 @@ func NewLanguage() language.Language {
 	logger.Debug().Msg("creating java language")
 
 	l := javaLang{
-		logger:           logger,
-		javaLogLevel:     javaLevel,
-		javaPackageCache: make(map[string]*java.Package),
-		javaExportIndex:  java_export_index.NewJavaExportIndex(languageName, logger),
-		classExportCache: make(map[string]classExportInfo),
-		kotlinLibraries:  make(map[string]bool),
+		logger:              logger,
+		javaLogLevel:        javaLevel,
+		javaPackageCache:    make(map[string]*java.Package),
+		testSuiteSplitCache: make(map[string]*testSuiteSplitParse),
+		javaExportIndex:     java_export_index.NewJavaExportIndex(languageName, logger),
+		classExportCache:    make(map[string]classExportInfo),
+		kotlinLibraries:     make(map[string]bool),
 	}
 
 	l.logger = l.logger.Hook(shutdownServerOnFatalLogHook{
